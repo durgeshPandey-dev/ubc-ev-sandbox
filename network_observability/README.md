@@ -1,6 +1,6 @@
 # Network observability stack
 
-Single compose: **Redis**, **Mock Registry**, **Onix BAP Plugin**, **OTEL Collector**, **Prometheus**, **Jaeger**, **Grafana**. The adapter sends OTLP to the collector; **Grafana** provides metrics dashboards (Prometheus); **Jaeger** provides trace search and timeline (UI at http://localhost:16686).
+Single compose: **Redis**, **Mock Registry**, **Onix BAP Plugin**, **OTEL Collector**, **Kafka**, **Prometheus**, **Jaeger**, **Grafana**. The adapter sends OTLP to the collector; network-level telemetry is now published to Kafka first as OTLP JSON so you can inspect it before adding a parsing/business-logic microservice. **Grafana** provides metrics dashboards (Prometheus); **Jaeger** provides trace search and timeline (UI at http://localhost:16686).
 
 ## Prerequisites
 
@@ -16,9 +16,21 @@ CONFIG_PATH=./config SCHEMA_PATH=./schemas docker compose -f network_observabili
 ```
 
 - **BAP HTTP**: http://localhost:8001  
+- **Kafka broker**: `localhost:9092`
 - **Grafana**: http://localhost:3000 — login `admin` / `admin`. Datasources: **Prometheus** (metrics), **Jaeger** (traces).  
 - **Jaeger** (traces): http://localhost:16686 — trace search and timeline (service: **onix-ev-charging-bap**).  
 - **Prometheus**: http://localhost:9090 — metrics.
+
+To inspect what the collector is sending to Kafka:
+
+```bash
+docker exec -it kafka kafka-console-consumer \
+  --bootstrap-server kafka:9092 \
+  --topic otel-network-logs \
+  --from-beginning
+```
+
+You can swap the topic name with `otel-network-metrics` or `otel-network-traces`.
 
 ## Grafana dashboards
 
@@ -31,6 +43,7 @@ Two dashboards are provisioned under the **Onix** folder:
 
 | Service           | Role                                                | Ports |
 |------------------|-----------------------------------------------------|--------|
+| kafka            | Network telemetry buffer/topic bus                  | 9092, 9093 |
 | redis-onix-bap   | Redis (password: your-redis-password)               | 6379   |
 | mock-registry    | Mock registry for adapter                           | 3030   |
 | onix-bap-plugin  | BAP adapter (sends OTLP to collector)                | 8001, 9003 |
@@ -59,10 +72,13 @@ RECEIVER_OTLP_ENDPOINT=https://receiver.example.com docker compose -f network_ob
 - `SCHEMA_PATH` — path to schemas dir (default `../../schemas`).
 - `REDIS_PASSWORD` — set in onix-bap-plugin; use same value as Redis `--requirepass` (default `your-redis-password`).
 - `RECEIVER_OTLP_ENDPOINT` — optional; base URL of the Network Operator Receiver API for forwarding telemetry (see above).
+- `OTEL_KAFKA_LOGS_TOPIC` — Kafka topic for OTLP logs JSON (default `otel-network-logs`).
+- `OTEL_KAFKA_METRICS_TOPIC` — Kafka topic for OTLP metrics JSON (default `otel-network-metrics`).
+- `OTEL_KAFKA_TRACES_TOPIC` — Kafka topic for OTLP traces JSON (default `otel-network-traces`).
 
 ## Files
 
-- `otel-collector/config.yaml` — OTLP receiver, batch processor, Prometheus + Jaeger exporters, optional otlphttp/receiver (forward to Network Operator; set `RECEIVER_OTLP_ENDPOINT`).
+- `otel-collector/config.yaml` — OTLP receiver, batch processor, Prometheus + Jaeger exporters, optional otlphttp/receiver, plus Kafka exporters for logs/metrics/traces.
 - `prometheus/prometheus.yml` — Scrapes `otel-collector:8889`.
 - `grafana/provisioning/datasources/datasources.yml` — Prometheus and Jaeger datasources.
 - `grafana/provisioning/dashboards/` — Dashboard provider and JSON dashboards (Onix Metrics, Onix Traces).

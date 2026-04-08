@@ -1,7 +1,6 @@
 # OpenTelemetry Collector (BAP) - receives OTLP from onix-bap-plugin
 # Adapter sends to otel-collector-bap:4317.
-# App-level: all signals to Prometheus (metrics) and Jaeger (traces) for local debugging.
-# Network-level: filtered signals to otel-collector-network.
+# This collector sends filtered telemetry to collector 2 and mirrors logs to Kafka.
 
 receivers:
   otlp:
@@ -64,10 +63,30 @@ exporters:
   #   tls:
   #     insecure: true
 
-  # Network-level: forward to second collector (Loki, Zipkin, Prometheus for local display)
   otlp_http/collector2:
     endpoint: http://otel-collector-network:4318
     compression: gzip
+
+  kafka/metrics:
+    brokers:
+      - kafka:9092
+    metrics:
+      topic: ${env:OTEL_KAFKA_METRICS_TOPIC}
+      encoding: otlp_json
+
+  kafka/traces:
+    brokers:
+      - kafka:9092
+    traces:
+      topic: ${env:OTEL_KAFKA_TRACES_TOPIC}
+      encoding: otlp_json
+
+  kafka/logs:
+    brokers:
+      - kafka:9092
+    logs:
+      topic: ${env:OTEL_KAFKA_LOGS_TOPIC}
+      encoding: otlp_json
 
 
 
@@ -80,35 +99,24 @@ extensions:
 service:
   extensions: [health_check, zpages]
   pipelines:
-    # App-level: ALL metrics -> Prometheus (stays local on the node)
-    # metrics/app:
-    #   receivers: [otlp]
-    #   processors: [batch]
-    #   exporters: [prometheus]
-
-    # Network-level: FILTERED metrics -> Collector 2
+    # Forward the full metric set so Grafana can show internal app metrics
+    # alongside the network-facing request counters.
     metrics/network:
       receivers: [otlp]
-      processors: [filter/network_metrics, batch]
-      exporters: [otlp_http/collector2]
+      processors: [batch]
+      exporters: [kafka/metrics, otlp_http/collector2]
 
-    # App-level: ALL traces -> transform Beckn IDs -> Jaeger (stays local on the node)
-    # traces/app:
-    #   receivers: [otlp]
-    #   processors: [ batch]
-    #   exporters: [otlp_grpc/jaeger]
-
-    # Network-level: filter + transform Beckn IDs -> Collector 2
+    # Forward full traces while still rewriting Beckn IDs for correlation.
     traces/network:
       receivers: [otlp]
-      processors: [filter/network_traces, transform/beckn_ids, batch]
-      exporters: [otlp_http/collector2]
+      processors: [transform/beckn_ids, batch]
+      exporters: [kafka/traces, otlp_http/collector2]
 
-    # Network-level: ALL audit logs -> Collector 2
+    # Forward all structured logs so Grafana can show both audit and app logs.
     logs/network:
       receivers: [otlp]
-      processors: [filter/network_logs, batch]
-      exporters: [otlp_http/collector2]
+      processors: [batch]
+      exporters: [kafka/logs, otlp_http/collector2]
 
   telemetry:
     logs:

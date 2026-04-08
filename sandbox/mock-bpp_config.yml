@@ -10,7 +10,7 @@ defaults:
 
 callback:
   enabled: true
-  timeout: 100  # milliseconds (30 seconds)
+  timeout: 1000  # milliseconds (30 seconds)
   response_file: "./request.json"
   # Callback URI to ONIX BPP adapter
   # For Docker network: use container name (onix-bpp-plugin:8002)

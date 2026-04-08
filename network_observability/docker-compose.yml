@@ -7,6 +7,40 @@
 
 
 services:
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    pull_policy: always
+    container_name: kafka
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      - KAFKA_PROCESS_ROLES=broker,controller
+      - KAFKA_NODE_ID=1
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
+      - KAFKA_LOG_DIRS=/var/lib/kafka/data
+      - CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - observability
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc '</dev/tcp/localhost/9092'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
   redis-onix-bap:
     image: redis:alpine
     pull_policy: always
@@ -90,12 +124,18 @@ services:
       # Set to Network Operator Receiver base URL to forward telemetry (e.g. https://receiver.example.com).
       # Default: global-reciver in this stack (build with: docker buildx build -t global-reciver:v1 .)
       - RECEIVER_OTLP_ENDPOINT=${RECEIVER_OTLP_ENDPOINT:-http://global-reciver:6060}
+      - OTEL_KAFKA_LOGS_TOPIC=${OTEL_KAFKA_LOGS_TOPIC:-otel-network-logs}
+      - OTEL_KAFKA_METRICS_TOPIC=${OTEL_KAFKA_METRICS_TOPIC:-otel-network-metrics}
+      - OTEL_KAFKA_TRACES_TOPIC=${OTEL_KAFKA_TRACES_TOPIC:-otel-network-traces}
     networks:
       - observability
       - onix-network
     restart: unless-stopped
     depends_on:
-      - otel-collector-network
+      kafka:
+        condition: service_healthy
+      otel-collector-network:
+        condition: service_started
 
 
   # Collector 2 - receives network-level OTLP from Collector 1, exports to Loki, Zipkin, Prometheus
@@ -228,3 +268,4 @@ volumes:
   prometheus_data:
   grafana_data:
   loki_data:
+  kafka_data:

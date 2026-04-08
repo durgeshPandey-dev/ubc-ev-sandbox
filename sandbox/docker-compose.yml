@@ -1,6 +1,40 @@
 version: '3.9'
 
 services:
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    pull_policy: always
+    container_name: kafka
+    ports:
+      - "9092:9092"
+      - "9093:9093"
+    environment:
+      - KAFKA_PROCESS_ROLES=broker,controller
+      - KAFKA_NODE_ID=1
+      - KAFKA_CONTROLLER_QUORUM_VOTERS=1@kafka:9093
+      - KAFKA_LISTENERS=PLAINTEXT://0.0.0.0:9092,CONTROLLER://0.0.0.0:9093
+      - KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://kafka:9092
+      - KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT
+      - KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER
+      - KAFKA_INTER_BROKER_LISTENER_NAME=PLAINTEXT
+      - KAFKA_AUTO_CREATE_TOPICS_ENABLE=true
+      - KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR=1
+      - KAFKA_TRANSACTION_STATE_LOG_MIN_ISR=1
+      - KAFKA_LOG_DIRS=/var/lib/kafka/data
+      - CLUSTER_ID=MkU3OEVBNTcwNTJENDM2Qk
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    networks:
+      - onix-network
+    healthcheck:
+      test: ["CMD-SHELL", "bash -lc '</dev/tcp/localhost/9092'"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    restart: unless-stopped
+
   # Redis for onix-bap-plugin
   redis-onix-bap:
     image: redis:alpine
@@ -179,42 +213,140 @@ services:
       retries: 3
       start_period: 10s
 
-  # OTel Collector for BAP - receives OTLP from onix-bap-plugin, exports to Prometheus/Jaeger/network collector
+  zipkin:
+    image: openzipkin/zipkin:latest
+    container_name: zipkin
+    ports:
+      - "9411:9411"
+    networks:
+      - onix-network
+    restart: unless-stopped
+
+  loki:
+    image: grafana/loki:latest
+    container_name: loki
+    command: -config.file=/etc/loki/loki-config.yml
+    volumes:
+      - ../network_observability/loki/loki-config.yml:/etc/loki/loki-config.yml:ro
+      - loki_data:/loki
+    ports:
+      - "3100:3100"
+    networks:
+      - onix-network
+    restart: unless-stopped
+
+  otel-collector-network:
+    image: otel/opentelemetry-collector-contrib:latest
+    container_name: otel-collector-network
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ../network_observability/otel-collector-network/config.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4319:4317"
+      - "4320:4318"
+      - "8890:8890"
+    networks:
+      - onix-network
+    restart: unless-stopped
+    depends_on:
+      - loki
+      - zipkin
+
+  # First hop — OTel from ONIX; forwards filtered OTLP to otel-collector-network (onix-adaptor/otel-config.yml)
   otel-collector-bap:
     image: otel/opentelemetry-collector-contrib:latest
     container_name: otel-collector-bap
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector-bap/config.yml:/etc/otelcol/config.yaml:ro
     ports:
       - "4317:4317"
       - "4318:4318"
-      - "8889:8889"
-      - "8888:8888"
       - "13133:13133"
       - "55679:55679"
+    environment:
+      - OTEL_KAFKA_LOGS_TOPIC=${OTEL_KAFKA_LOGS_TOPIC:-otel-sandbox-logs}
+      - OTEL_KAFKA_METRICS_TOPIC=${OTEL_KAFKA_METRICS_TOPIC:-otel-sandbox-metrics}
+      - OTEL_KAFKA_TRACES_TOPIC=${OTEL_KAFKA_TRACES_TOPIC:-otel-sandbox-traces}
     networks:
       - onix-network
     restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      otel-collector-network:
+        condition: service_started
 
-
-  # OTel Collector for BPP - receives OTLP from onix-bpp-plugin, exports to Prometheus/Jaeger/network collector
   otel-collector-bpp:
     image: otel/opentelemetry-collector-contrib:latest
     container_name: otel-collector-bpp
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes:
+      - ./otel-collector-bpp/config.yml:/etc/otelcol/config.yaml:ro
     ports:
       - "4321:4317"
       - "4322:4318"
-      - "8891:8889"
-      - "8892:8888"
       - "13134:13133"
       - "55680:55679"
+    environment:
+      - OTEL_KAFKA_LOGS_TOPIC=${OTEL_KAFKA_LOGS_TOPIC:-otel-sandbox-logs}
+      - OTEL_KAFKA_METRICS_TOPIC=${OTEL_KAFKA_METRICS_TOPIC:-otel-sandbox-metrics}
+      - OTEL_KAFKA_TRACES_TOPIC=${OTEL_KAFKA_TRACES_TOPIC:-otel-sandbox-traces}
     networks:
       - onix-network
     restart: unless-stopped
+    depends_on:
+      kafka:
+        condition: service_healthy
+      otel-collector-network:
+        condition: service_started
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --web.enable-lifecycle
+    volumes:
+      - ../network_observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - onix-network
+    restart: unless-stopped
+    depends_on:
+      - otel-collector-network
 
-
+  grafana:
+    image: grafana/grafana:latest
+    container_name: grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_SERVER_ROOT_URL=http://localhost:3000
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ../network_observability/grafana/provisioning:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    networks:
+      - onix-network
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+      - loki
+      - zipkin
 
 networks:
   onix-network:
     driver: bridge
 
-
-
+volumes:
+  kafka-data:
+    driver: local
+  otel-log-processor-data:
+  loki_data:
+  prometheus_data:
+  grafana_data:

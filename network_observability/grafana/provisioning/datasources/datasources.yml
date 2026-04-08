@@ -10,13 +10,6 @@ datasources:
     isDefault: true
     editable: false
 
-  - name: Jaeger
-    uid: jaeger
-    type: jaeger
-    access: proxy
-    url: http://jaeger:16686
-    editable: false
-
   - name: Loki
     uid: loki
     type: loki

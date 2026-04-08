@@ -67,6 +67,26 @@ exporters:
     endpoint: http://otel-collector-network:4318
     compression: gzip
 
+  # Network-level: put each signal on Kafka first so it can be inspected and
+  # later consumed by a parsing/business-logic service before storage.
+  kafka/metrics:
+    brokers:
+      - kafka:9092
+    topic: ${env:OTEL_KAFKA_METRICS_TOPIC}
+    encoding: otlp_json
+
+  kafka/traces:
+    brokers:
+      - kafka:9092
+    topic: ${env:OTEL_KAFKA_TRACES_TOPIC}
+    encoding: otlp_json
+
+  kafka/logs:
+    brokers:
+      - kafka:9092
+    topic: ${env:OTEL_KAFKA_LOGS_TOPIC}
+    encoding: otlp_json
+
 extensions:
   health_check:
     endpoint: 0.0.0.0:13133
@@ -86,7 +106,7 @@ service:
     metrics/network:
       receivers: [otlp]
       processors: [filter/network_metrics, batch]
-      exporters: [otlp_http/receiver, otlp_http/collector2]
+      exporters: [otlp_http/receiver, otlp_http/collector2, kafka/metrics]
 
     # App-level: ALL traces -> Jaeger (stays local on the node)
     traces/app:
@@ -98,13 +118,13 @@ service:
     traces/network:
       receivers: [otlp]
       processors: [filter/network_traces, batch/traces]
-      exporters: [otlp_http/receiver, otlp_http/collector2]
+      exporters: [otlp_http/receiver, otlp_http/collector2, kafka/traces]
 
     # Network-level: ALL audit logs -> Network Operator Receiver + Collector 2
     logs/network:
       receivers: [otlp]
       processors: [batch]
-      exporters: [otlp_http/receiver, otlp_http/collector2]
+      exporters: [otlp_http/receiver, otlp_http/collector2, kafka/logs]
 
   telemetry:
     logs:
