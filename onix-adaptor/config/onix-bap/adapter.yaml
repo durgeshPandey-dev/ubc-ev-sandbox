@@ -103,6 +103,14 @@ modules:
           id: router
           config:
             routingConfig: /app/config/bap_receiver_routing.yaml
+        checkPolicy:
+          id: opapolicychecker
+          config:
+            type: file
+            location: /app/config/ev-charging-policy.rego
+            query: "data.policy.result"
+            refreshIntervalSeconds: "300"
+            debugLogging: "true"
         middleware:
           - id: reqpreprocessor
             config:
@@ -111,6 +119,7 @@ modules:
               role: bap
       steps:
         - validateSign
+        - checkPolicy
         - addRoute
         - validateSchema
 

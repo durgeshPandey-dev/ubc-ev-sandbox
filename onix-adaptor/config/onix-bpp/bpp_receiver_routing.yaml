@@ -14,7 +14,8 @@ routingRules:
       url: http://mock-bpp:9002
       excludeAction: false
     endpoints:
-      - discover
+      # - discover
+      - on_catalog_publish
 
   # Phase 2+: Other requests from BAP-ONIX Caller (HTTP) -> routes to mock-bpp via HTTP
   # Requests come directly from BAP-ONIX (bypasses CDS)

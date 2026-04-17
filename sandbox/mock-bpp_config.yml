@@ -2,17 +2,34 @@ server:
   port: ":9002"
 
 defaults:
-  version: "1.0.0"
+  version: "2.0.0"
+  domain: "beckn.one:deg:ev-charging"
   country_code: "IND"
   city_code: "std:080"
   bpp_id: "ev-charging.sandbox2.com"
-  bpp_uri: "http://onix-bpp-plugin:8002"
+  bpp_uri: "http://onix-bpp-plugin:8002/bpp/receiver"
 
 callback:
   enabled: true
-  timeout: 1000  # milliseconds (30 seconds)
-  response_file: "./request.json"
-  # Callback URI to ONIX BPP adapter
-  # For Docker network: use container name (onix-bpp-plugin:8002)
-  # For external testing: use localhost:8002
-  callback_uri: "http://onix-bpp-plugin:8002"
+  delay_ms: 500
+  timeout_ms: 10000
+  base_uri: "http://onix-bpp-plugin:8002"
+  actions:
+    discover: true
+    select: true
+    init: true
+    confirm: true
+    status: true
+    track: true
+    cancel: true
+    update: true
+    rating: true
+    support: true
+
+database:
+  # DSN is overridden at runtime by DATABASE_URL env var injected by docker-compose
+  dsn: "postgres://bpp:bpp@postgres:5432/mockbpp?sslmode=disable"
+
+cds:
+  # URI is overridden at runtime by CDS_URI env var injected by docker-compose
+  uri: "http://mock-cds:8082"

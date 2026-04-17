@@ -12,7 +12,8 @@ routingRules:
       url: http://mock-cds:8082/csd
       excludeAction: false
     endpoints:
-      - on_discover
+      # - on_discover
+      - catalog_publish
 
   # Phase 2+: Other responses from mock-bpp -> sends HTTP to BAP-ONIX plugin
   # Receives HTTP callbacks from mock-bpp and forwards to BAP plugin using bap_uri from context

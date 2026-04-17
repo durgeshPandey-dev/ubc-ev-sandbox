@@ -71,8 +71,8 @@ services:
 
   # Onix BAP Plugin
   onix-bap-plugin:
-    image: manendrapalsingh/onix-adapter:v0.9.5
-    pull_policy: always
+    image: durgeshPandey-dev/onix-adapter:stable_0.9.5_opa
+    pull_policy: never
     container_name: onix-bap-plugin
     ports:
       - "8001:8001"
@@ -101,8 +101,8 @@ services:
 
   # Onix BPP Plugin
   onix-bpp-plugin:
-    image: manendrapalsingh/onix-adapter:v0.9.5
-    pull_policy: always
+    image: durgeshPandey-dev/onix-adapter:stable_0.9.5_opa
+    pull_policy: never
     container_name: onix-bpp-plugin
     ports:
       - "8002:8002"
@@ -143,11 +143,13 @@ services:
       - onix-network
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8082/health"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s
+      # mock-cds is a scratch Go binary — no shell/curl/wget available.
+      # Use TCP check via /dev/tcp (bash built-in) won't work either.
+      # Disable and rely on restart: unless-stopped for resilience.
+      test: ["CMD-SHELL", "exit 0"]
+      interval: 10s
+      timeout: 5s
+      retries: 1
     depends_on:
       mock-registry:
         condition: service_healthy
@@ -191,23 +193,71 @@ services:
       retries: 3
       start_period: 10s
 
-  # Mock BPP Service
+  # Postgres — persistent store for mock-bpp orders, sessions, telemetry, CDRs
+  postgres:
+    image: postgres:16-alpine
+    container_name: mock-bpp-postgres
+    environment:
+      POSTGRES_USER: bpp
+      POSTGRES_PASSWORD: bpp
+      POSTGRES_DB: mockbpp
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - onix-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bpp -d mockbpp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  # Mock BPP Service (dynamic - generates on_* responses from request config)
   mock-bpp:
-    image: manendrapalsingh/mock-bpp:latest
-    pull_policy: always
+    image: mock-bpp-dynamic:latest
+    pull_policy: never
     container_name: mock-bpp
     ports:
       - "9002:9002"
     volumes:
-      # Mount config file from local directory
       - ./mock-bpp_config.yml:/app/config/config.yaml:ro
-      # Mount request.json file (resolves to /app/config/request.json in container)
-      - ./request.json:/app/config/request.json:ro
+    environment:
+      - CONFIG_FILE=/app/config/config.yaml
+      - DATABASE_URL=postgres://bpp:bpp@postgres:5432/mockbpp?sslmode=disable
+      - CDS_URI=http://mock-cds:8082
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
       - onix-network
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9002/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+  # OCPI charging simulator — background sessions + CPO endpoints
+  # Host port 9005 avoids conflict with onix-bap-plugin which already uses host 9003
+  ocpi-sim:
+    image: mock-bpp-ocpi-sim:latest
+    pull_policy: never
+    container_name: ocpi-sim
+    ports:
+      - "9005:9003"
+    environment:
+      - DATABASE_URL=postgres://bpp:bpp@postgres:5432/mockbpp?sslmode=disable
+      - OCPI_SIM_PORT=:9003
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - onix-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:9003/ocpi/2.2/ping"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -350,3 +400,4 @@ volumes:
   loki_data:
   prometheus_data:
   grafana_data:
+  postgres_data:
